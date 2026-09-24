@@ -1,35 +1,47 @@
 = Leapp-O-Matic: Automated RHEL 10 Upgrades with AAP
 :navtitle: Welcome
 
-Welcome to the *Leapp-O-Matic* lab. In this hands-on workshop you will use Ansible Automation Platform (AAP) to drive automated, in-place upgrades from RHEL 9 to RHEL 10 with the `role-rhel10-upgrader` role and the LEAPP upgrade utility.
+Welcome to the *Leapp-O-Matic* demo. This is a guided *"Know & Show"* experience: it gives you, the presenter, clear talking points and a step-by-step flow so you can confidently show an associate, customer, or partner how Ansible Automation Platform (AAP) drives safe, automated in-place upgrades from RHEL 9 to RHEL 10.
 
-Rather than running upgrades blindly, Leapp-O-Matic treats each upgrade as a series of validated phases. You will see first-hand how the role's preflight checks stop unsafe upgrades *before* any destructive change happens — and how compatible systems upgrade cleanly, end to end.
+The story you are telling is simple and powerful: *major OS upgrades are risky, and Leapp-O-Matic makes them repeatable, validated, and safe.* You will demonstrate how the `role-rhel10-upgrader` role — built on the LEAPP upgrade utility — treats every upgrade as a series of validated phases, stops unsafe upgrades *before* any destructive change, and upgrades compatible systems cleanly end to end.
 
-== What This Lab Covers
+[NOTE]
+====
+*Presenter note:* This is a demo, not a hands-on lab. Your goal is to *show and narrate*, not to have the audience perform the steps. The "What I say" blocks give you a ready-made talk track, and the "What I do" blocks tell you exactly which clicks to perform. Adapt the language to your audience, but keep the narrative thread intact: risk → validation → safe outcome.
+====
+
+== What This Demo Shows
 
 * How the `role-rhel10-upgrader` role automates a RHEL 9 → RHEL 10 upgrade using LEAPP.
-* How to configure Red Hat Subscription Manager (RHSM) credentials in AAP.
-* How an AAP workflow orchestrates the upgrade across multiple nodes.
-* Why a workflow targeting under-resourced or incompatible nodes fails safely at preflight.
-* Why a workflow targeting compatible nodes upgrades successfully, including automatic RHEL 9.x version normalization.
-* How to verify the upgrade and handle post-upgrade tasks such as configuration conflicts.
+* How RHSM credentials are managed securely in AAP — never hardcoded.
+* How a single AAP workflow orchestrates the upgrade across a mixed fleet of nodes.
+* Why a workflow targeting under-resourced or incompatible nodes *fails safely* at preflight.
+* Why a workflow targeting compatible nodes upgrades successfully — including automatic RHEL 9.x version normalization.
+* How the upgrade is verified and how post-upgrade tasks such as configuration conflicts are handled.
 
-== Prerequisites
+== Who This Demo Is For
 
-* Basic familiarity with Red Hat Enterprise Linux and the Linux command line.
-* A general understanding of Ansible and Ansible Automation Platform concepts (inventories, credentials, job and workflow templates).
-* A valid Red Hat account with subscription entitlements (used to register systems during the lab).
-* Access to the AAP Controller and lab environment provided for this workshop — no local installation is required.
+* Infrastructure and platform teams responsible for large RHEL fleets.
+* Customers weighing the effort and risk of moving to RHEL 10.
+* Partners and associates who want to understand the value of automating OS lifecycle with AAP.
+
+The audience does *not* need deep Ansible expertise. Keep the message business-first: *predictable, low-risk upgrades at scale.*
+
+== What You Will Need Before Presenting
+
+* Access to the AAP Controller and the demo environment provided for this session.
+* A valid Red Hat account with subscription entitlements (used to register systems during the demo).
+* Familiarity with the flow below — do a dry run once before presenting live.
 
 == Estimated Time
 
-This lab takes approximately *45–60 minutes* to complete.
+Plan for approximately *30–40 minutes*, including time for questions.
 
-== How This Lab Is Organized
+== How This Demo Is Organized
 
-. xref:01-overview.adoc[Overview] — why automated RHEL upgrades matter and what you will accomplish.
-. xref:02-details.adoc[Architecture & Design] — how Leapp-O-Matic is built: role phases, VM layout, and AAP workflow structure.
-. xref:rhel10-upgrader-aap.adoc[Hands-On Lab] — configure credentials and run the upgrade workflows in AAP.
-. xref:99-conclusion.adoc[Conclusion] — what you learned, next steps, and references.
+. xref:01-overview.adoc[Setting the Scene] — open the demo by framing the business problem and why automated RHEL upgrades matter. *(Delivered live as a talk track — you narrate, no screens yet.)*
+. xref:02-details.adoc[How Leapp-O-Matic Works] — give the customer a live tour of the workflow, the fleet, and the credential model in AAP before you run it. *(Live walk-through in AAP.)*
+. xref:rhel10-upgrader-aap.adoc[The Live Demo] — configure the credential and run the two workflows in AAP. *(Live demo — the main event.)*
+. xref:99-conclusion.adoc[Wrap-Up & Q&A] — recap the value, transition to next steps, and answer questions.
 
-When you are ready, continue to the xref:01-overview.adoc[Overview].
+When you are ready, continue to xref:01-overview.adoc[Setting the Scene].

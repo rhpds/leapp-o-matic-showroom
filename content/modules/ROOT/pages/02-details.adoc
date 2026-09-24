@@ -1,79 +1,18 @@
-= Architecture & Design
-:navtitle: Architecture & Design
+= How Leapp-O-Matic Works
+:navtitle: How It Works
+:imagesdir: ../assets/images
 
-Before running the workflow, it helps to understand how Leapp-O-Matic is built. This module explains the three layers you will interact with: the *role phases* that do the work, the *VM layout* the lab runs against, and the *AAP workflow* that orchestrates everything.
+[NOTE]
+====
+*Presenter note:* This is a *live* segment of the demo. You've set up the problem; now open AAP and give the customer a guided tour of how the solution is put together *before* you run it. Seeing the workflow, the inventory, and the credential model up front makes the two live runs that follow much easier to follow. Keep it to ~5 minutes — show the moving parts, don't read every configuration field. The reference tables in each *Know* section are for you; the *What I do* steps are what the customer watches on screen.
+====
 
-== The Role: role-rhel10-upgrader
+[#part-1]
+== Part 1 — Tour the workflow in AAP
 
-The `role-rhel10-upgrader` role automates an end-to-end upgrade from RHEL 9 to RHEL 10 using the LEAPP utility. Rather than blindly running the upgrade, the role uses LEAPP's JSON report as a *gatekeeper*: it parses the report to decide whether the system is safe to upgrade or should stop to prevent a broken system.
+=== Know
 
-=== Role Phases
-
-The role's work is organized into sequential phases. Each phase must succeed before the next begins:
-
-[cols="1,3",options="header"]
-|===
-| Phase | What It Does
-
-| *Preflight*
-| Validates system requirements — supported OS version (RHEL 9), sufficient free memory (≥ 2 GB), and disk space. This is the safety gate that stops unsafe upgrades before any destructive change.
-
-| *Phase 1: Repositories*
-| Sets RHEL 9.6 as the intermediate target and prepares the package repositories. This normalizes any RHEL 9.x host to a common baseline.
-
-| *Phase 2: Update*
-| Brings the current OS to the latest minor version within RHEL 9.x and reboots.
-
-| *Phase 3: Upgrade*
-| Runs the LEAPP pre-upgrade analysis, fetches and reviews the JSON report, then triggers the final transformation to RHEL 10 (followed by a reboot into RHEL 10).
-
-| *Phase 4: Post-Upgrade Verification*
-| After the reboot into RHEL 10, resets the Python interpreter to `/usr/bin/python3`, refreshes facts, validates the OS version and kernel, confirms RHEL 10 repositories and GPG keys, detects failed systemd units, cleans up LEAPP packages and DNF metadata, and scans for `.rpmnew`/`.rpmsave` configuration conflicts.
-|===
-
-=== Version Normalization
-
-A key design decision: you do *not* need every host on the same RHEL 9 minor version to start. During Phase 1, the role normalizes *any RHEL 9.x* system (9.5, 9.6, 9.7, …) to RHEL 9.6 as the intermediate target before upgrading to RHEL 10. This eliminates manual pre-upgrade version alignment and makes the role practical for mixed-version fleets.
-
-=== Dependencies
-
-The role relies on two external Ansible roles, which AAP downloads automatically when configured to do so:
-
-* `role-rhsm-registration` — handles Red Hat Subscription Manager registration.
-* `role-insights-registration` — manages Red Hat Insights registration (mandatory for LEAPP pre-upgrade analysis).
-
-It also installs the packages the upgrade needs, including `leapp-upgrade` (the core upgrade engine) and `python3-dnf-plugin-versionlock` (to manage package constraints during the upgrade).
-
-== VM Layout
-
-The lab runs against a small inventory of four RHEL nodes, deliberately configured to represent a realistic, mixed fleet. Two nodes are valid upgrade candidates; two are not, so you can observe the safety behavior:
-
-[cols="1,2,2",options="header"]
-|===
-| Node | Configuration | Expected Outcome
-
-| `node1`
-| RHEL 9.5, ~4 GB RAM
-| ✓ Upgrades successfully
-
-| `node2`
-| RHEL 9.7, ~4 GB RAM
-| ✓ Upgrades successfully
-
-| `node3`
-| RHEL 9, < 2 GB free memory
-| ✗ Fails at preflight (insufficient memory)
-
-| `node4`
-| RHEL 8, ~4 GB RAM
-| ✗ Fails at preflight (unsupported OS version)
-|===
-
-`node1` and `node2` demonstrate version normalization in action (9.5 and 9.7 both upgrade cleanly). `node3` and `node4` demonstrate the preflight gate catching an under-resourced host and an incompatible host respectively.
-
-== AAP Workflow Structure
-
-In Ansible Automation Platform, the upgrade is exposed as a *workflow template* named `WORKFLOW: Leapp-O-Matic RHEL 10 Migration`. The workflow chains five sequential steps, each backed by a job template that maps to the role's phases:
+_In Ansible Automation Platform, the upgrade is exposed as a *workflow template* named `WORKFLOW: Leapp-O-Matic RHEL 10 Migration`. The workflow chains five sequential steps, each backed by a job template that maps to the role's phases. Showing this first gives the customer a mental map of everything that follows._
 
 [cols="1,2,3",options="header"]
 |===
@@ -81,7 +20,7 @@ In Ansible Automation Platform, the upgrade is exposed as a *workflow template* 
 
 | Step 1
 | `LEAPP 01: Preflight`
-| Validates system requirements (memory, disk, OS compatibility).
+| Validates system requirements (RHEL 9, x86_64 with AVX2, total RAM, disk space).
 
 | Step 2
 | `LEAPP 02: RHSM Registration`
@@ -100,10 +39,203 @@ In Ansible Automation Platform, the upgrade is exposed as a *workflow template* 
 | Validates the upgraded system (OS version, kernel, services) and cleans up artifacts.
 |===
 
-Because the steps run in sequence, a failure at an early step (for example, preflight) stops the later, destructive steps from ever running against that node. This is the mechanism that makes the "fail safe, not fail late" principle concrete.
+=== Show
 
-=== Credential Separation
+**What I say:**
 
-Credentials are never stored in the role or playbooks. Instead, RHSM username and password are held in an AAP *credential* and injected into jobs at runtime. You will configure this credential in the first part of the hands-on lab.
+"Let me open Ansible Automation Platform and show you how this is assembled before we run anything. I don't want the upgrade to feel like a black box — I want you to see the pieces, so when we launch it live, you know exactly what's happening at each step."
 
-With the architecture in mind, continue to the xref:rhel10-upgrader-aap.adoc[Hands-On Lab] to run the workflows yourself.
+**What I do:**
+
+. In the *AAP Controller*, navigate to *Templates* → *Workflow Templates* and open `WORKFLOW: Leapp-O-Matic RHEL 10 Migration`.
+
+. Open the workflow *Visualizer* and walk the customer through the five chained steps, left to right: *Preflight → RHSM Registration → Insights Registration → Upgrade Execution → Post-Upgrade Verification*.
+* "Notice these run *in sequence*. That ordering is the whole safety story: preflight comes first, and if it fails, the destructive Upgrade Execution step never runs against that host."
++
+image::wf-start.png[The five workflow steps chained in sequence in the AAP Visualizer,width=600]
+
+. Open the `LEAPP 04: Upgrade Execution` job template and point out that it maps to the role's phases (repositories, update, LEAPP transformation). Show that AAP is configured to pull the role and its dependencies automatically.
++
+image::aap-job-config.png[AAP job template configured to automatically download the role and its dependencies,width=600]
+
+**What they should notice:**
+
+* The entire upgrade is *one governed workflow* in AAP, not a runbook of manual steps.
+* The steps are *sequential by design* — an early failure protects a host from the destructive steps.
+* AAP pulls the role and its dependencies automatically; nothing is hand-installed on the fly.
+
+**Business value callout:**
+
+"This is what 'operationalized' looks like. Instead of a runbook that someone has to execute perfectly on every host, you have one repeatable, auditable workflow — with the safety checks and sequencing built in."
+
+**If asked:**
+
+Q: "What are the role's dependencies?"::
+A: "It relies on two external Ansible roles — `role-rhsm-registration` for Red Hat Subscription Manager and `role-insights-registration` for Red Hat Insights, which LEAPP's pre-upgrade analysis requires. AAP downloads these automatically. The role also installs the packages the upgrade needs, like `leapp-upgrade` and `python3-dnf-plugin-versionlock`."
+
+'''
+
+[#part-2]
+== Part 2 — Show the fleet we'll upgrade
+
+=== Know
+
+_The demo runs against a small inventory of four RHEL nodes, deliberately configured to represent a realistic, mixed fleet. Two nodes are valid upgrade candidates; two are not — so the customer can see the safety behavior in action. Showing the inventory now plants the setup for the "safe failure" run._
+
+[cols="1,2,2",options="header"]
+|===
+| Node | Configuration | Expected Outcome
+
+| `node1`
+| RHEL 9.5, ~4 GB RAM
+| ✓ Upgrades successfully
+
+| `node2`
+| RHEL 9.7, ~4 GB RAM
+| ✓ Upgrades successfully
+
+| `node3`
+| RHEL 9, < 2 GB total RAM (~1.5 GB)
+| ✗ Fails at preflight (insufficient total RAM)
+
+| `node4`
+| RHEL 8, ~4 GB RAM
+| ✗ Fails at preflight (unsupported OS version)
+|===
+
+=== Show
+
+**What I say:**
+
+"Now let me show you the fleet we're going to upgrade — and it's deliberately messy, just like a real environment."
+
+**What I do:**
+
+. Navigate to *Resources* → *Inventories* → *Demo Inventory* and open the *Hosts* tab to show the four nodes. (You'll also see all four listed as targetable hosts when you launch the workflow.)
++
+image::all-nodes.png[The four demo nodes — node1, node2, node3, node4,width=600]
+
+. Walk the customer through what makes each node different, setting up the outcomes they'll see later:
+* " `node1` and `node2` are our good candidates — but notice they're on *different* minor versions, 9.5 and 9.7. That's on purpose, so you can watch the role handle mixed versions automatically."
+* " `node3` is on RHEL 9 but under-provisioned — it has less than the 2 GB of total RAM the upgrade requires. `node4` isn't even on RHEL 9; it's still on RHEL 8, which can't go straight to RHEL 10 at all. Keep these two in mind — they're the reason we'll see the safety net kick in."
+
+**What they should notice:**
+
+* `node1` and `node2` will demonstrate *version normalization* — 9.5 and 9.7 both upgrade cleanly.
+* `node3` will demonstrate the preflight gate catching an *under-resourced* host.
+* `node4` will demonstrate the preflight gate catching an *incompatible* host (wrong OS version).
+
+'''
+
+[#part-3]
+== Part 3 — How the role decides (the gatekeeper)
+
+=== Know
+
+_The `role-rhel10-upgrader` role automates an end-to-end upgrade from RHEL 9 to RHEL 10 using the LEAPP utility. Rather than blindly running the upgrade, the role uses LEAPP's JSON report as a *gatekeeper*: it parses the report to decide whether the system is safe to upgrade or should stop to prevent a broken system._
+
+The role's work is organized into sequential phases. Each phase must succeed before the next begins:
+
+[cols="1,3",options="header"]
+|===
+| Phase | What It Does
+
+| *Preflight*
+| Validates system requirements before any change: the host is RHEL 9, on x86_64 with a CPU that supports AVX2 (a RHEL 10 requirement), has at least 2 GB of *total* RAM, and enough free disk (≥ 200 MB on `/boot`, ≥ 5 GB for `/var/lib/leapp`). It also migrates any legacy `ifcfg` network configuration to NetworkManager keyfile format. This is the safety gate that stops unsafe upgrades before any destructive change.
+
+| *Phase 1: Repositories*
+| Sets RHEL 9.6 as the intermediate target and prepares the package repositories. This normalizes any RHEL 9.x host to a common baseline.
+
+| *Phase 2: Update*
+| Brings the current OS to the latest minor version within RHEL 9.x and reboots.
+
+| *Phase 3: Upgrade*
+| Runs the LEAPP pre-upgrade analysis, fetches and reviews the JSON report, then triggers the final transformation to RHEL 10 (followed by a reboot into RHEL 10).
+
+| *Phase 4: Post-Upgrade Verification*
+| After the reboot into RHEL 10, resets the Python interpreter to `/usr/bin/python3`, refreshes facts, validates the OS version and kernel, confirms RHEL 10 repositories and GPG keys, detects failed systemd units, cleans up LEAPP packages and DNF metadata, and scans for `.rpmnew`/`.rpmsave` configuration conflicts.
+|===
+
+=== Show
+
+[NOTE]
+====
+*Presenter note:* This part is a short talk track to explain the "brains" of the role. For a business audience, a whiteboard gesture or pointing back at the workflow visualizer is enough. For a *technical* audience, take the optional step below and open the role's source code — showing the actual preflight and gatekeeper logic makes "this is a feature, not a bug" concrete and builds credibility with engineers in the room. The payoff either way: the customer understands *why* the upcoming failures are intentional.
+====
+
+**What I say:**
+
+"One last thing before we run it, so the results make sense. Inside that Upgrade Execution step, the role breaks the work into sequential phases, and each one has to succeed before the next runs. The very first is *preflight* — the safety gate. It checks the host is really on RHEL 9, on x86_64 with a CPU that supports AVX2, has at least 2 GB of total RAM, and enough free disk. If any of those checks fail, nothing destructive ever happens.
+
+Then it sets up repositories and normalizes the host to a common RHEL 9.6 baseline, updates and reboots, and runs the LEAPP analysis and the actual transformation to RHEL 10. Afterward it verifies everything — OS version, kernel, repositories, GPG keys, services — and cleans up after itself.
+
+The key idea: LEAPP's own report is used as a *gatekeeper*. The role reads it and *decides* whether it's safe to continue, rather than just barreling ahead. Keep that in mind, because in the very next run you're going to watch it decide *not* to continue — on purpose."
+
+**What I do _(optional — for a technical audience)_:**
+
+The snippets below are lifted straight from the role so you can show them inline, without leaving the demo to browse the repo. The full source is at https://gitlab.com/ansible-ssa/role-rhel10-upgrader[role-rhel10-upgrader on GitLab^] if someone wants to dig deeper.
+
+. Show the *preflight* safety gate — plain Ansible assertions that must all pass before anything else runs (`tasks/preflight.yml`, excerpt):
++
+[source,yaml]
+----
+- name: Verify system is RHEL 9
+  ansible.builtin.assert:
+    that: ansible_facts['distribution_major_version'] == "9"
+    fail_msg: "This role is intended for RHEL 9 systems only. Detected major version: {{ ansible_facts['distribution_major_version'] }}"
+
+- name: Verify system has enough total memory for the upgrade
+  ansible.builtin.assert:
+    that: ansible_facts['memtotal_mb'] >= 2048
+    fail_msg: "The system must have at least 2GB of total RAM for the upgrade. Detected: {{ ansible_facts['memtotal_mb'] }} MB"
+----
++
+* "This is the safety gate in code — just Ansible assertions. If any one fails, the play stops right here. And because the workflow runs sequentially, the destructive steps never fire. Notice these are the exact checks that will stop `node4` (not RHEL 9) and `node3` (not enough RAM) in a moment."
+
+. Show the *gatekeeper* — the role runs LEAPP's pre-upgrade analysis, keeps the report, and refuses to upgrade if it didn't pass (`tasks/upgrade.yml`, excerpt):
++
+[source,yaml]
+----
+- name: Running pre-upgrade checks with LEAPP
+  ansible.builtin.command: leapp preupgrade
+  register: preupgrade_result
+  changed_when: false
+  ignore_errors: true
+
+- name: Fetch pre-upgrade report
+  ansible.builtin.fetch:
+    src: /var/log/leapp/leapp-report.json
+    dest: ./leapp-report-{{ inventory_hostname }}.json
+    flat: yes
+
+- name: Fail if pre-upgrade checks did not pass
+  ansible.builtin.fail:
+    msg: "Pre-upgrade checks failed. Please review the report for details."
+  when: preupgrade_result.rc != 0
+----
++
+* "And here's the gatekeeper. The role doesn't just run LEAPP and hope — it runs the pre-upgrade analysis, saves the report for the record, and *only* proceeds to `leapp upgrade` if the analysis passed. That's the difference between automation that's fast and automation you can trust."
+
+[TIP]
+====
+*Presenter tip:* Don't line-by-line the code. Show the two blocks, land the point that the safety behavior is real, versioned, and reviewable — then move on. Thirty seconds, tops.
+====
+
+**What they should notice:**
+
+* The *first* phase is a safety check, by design — validation happens before any change.
+* Version normalization means a messy, mixed-version fleet doesn't need manual alignment first.
+* The role cleans up after itself and *verifies* the result, so you're not left guessing whether the upgrade worked.
+
+**If asked:**
+
+Q: "Do I need every host on the same RHEL 9 minor version first?"::
+A: "No — that's a deliberate design point. During the repositories phase the role normalizes any RHEL 9.x host to RHEL 9.6 as the intermediate target before upgrading to RHEL 10. No manual pre-upgrade version alignment needed. We'll see that live when 9.5 and 9.7 both upgrade cleanly."
+
+Q: "Where do the credentials live?"::
+A: "Never in the role or the playbooks. The RHSM username and password are held in an AAP credential and injected at runtime — which is the first thing I'll configure when we move into the live run."
+
+Q: "Can we review the role's code ourselves?"::
+A: "Absolutely — it's all open and versioned at https://gitlab.com/ansible-ssa/role-rhel10-upgrader[gitlab.com/ansible-ssa/role-rhel10-upgrader^]. The preflight checks and the LEAPP report parsing are right there in the tasks, so your engineers can audit exactly how the safety decisions are made."
+
+With the setup clear, continue to xref:rhel10-upgrader-aap.adoc[The Live Demo] to configure the credential and run the two workflows.

@@ -1,297 +1,289 @@
-= RHEL 10 Upgrade with Ansible Automation Platform
-:navtitle: RHEL 10 Upgrader AAP Lab
+= The Live Demo: RHEL 10 Upgrade with AAP
+:navtitle: The Live Demo
 :page-attributes: labname=LEAPP-o-matic-showroom
+:imagesdir: ../assets/images
 
-In this lab, you will deploy the RHEL 10 Upgrader role through Ansible Automation Platform (AAP). You will configure credentials, execute workflows, and experience how the role intelligently manages a complex system upgrade using the LEAPP upgrade utility.
+[NOTE]
+====
+*Presenter note:* This is the heart of the demo. You will configure a credential, then run the workflow *twice* to tell a two-act story:
 
-== What You Will Learn
+* *Act 1 (four nodes)* — the workflow *fails safely* on the two bad candidates. This is the moment that sells the "fail safe, not fail late" message. Lean into it.
+* *Act 2 (two nodes)* — the workflow upgrades the two good candidates cleanly, end to end.
 
-* How to configure Red Hat Subscription Manager (RHSM) credentials in AAP
-* How the role-rhel10-upgrader automates RHEL 9 to RHEL 10 upgrades
-* Why a workflow with correct node configuration succeeds where an incorrect one fails
-* How the role validates the upgrade path using LEAPP's pre-upgrade analysis
+Target duration: ~20 minutes. The full upgrade in Act 2 takes time (reboots, LEAPP transformation), so either narrate while it runs or use a pre-run/recorded result if your session is time-boxed. Plan this before you go live.
+====
 
-== The Role: role-rhel10-upgrader
+[#part-1]
+== Part 1 — Configure RHSM credentials in AAP
 
-=== Purpose
+=== Know
 
-The `role-rhel10-upgrader` role automates an end-to-end upgrade from RHEL 9 to RHEL 10 using the LEAPP utility. Rather than blindly running the upgrade, the role uses LEAPP's JSON report as a **gatekeeper**: it parses the report to decide whether the system is safe to upgrade or should stop to prevent a broken system.
+_Credentials are never stored in the role or the playbooks. Instead, the RHSM username and password are held in an AAP *credential* and injected into jobs at runtime. Configuring this credential is the first thing you do, and it's a great opportunity to make the security story concrete for the audience._
 
-=== Key Capabilities
+*Why it matters:* hardcoded secrets in playbooks are one of the most common — and most dangerous — automation anti-patterns. AAP's credential model keeps secrets out of source control and injects them only when a job runs.
 
-* **Phase 1: Repositories** — Sets RHEL 9.6 as the target and prepares the package repositories
-* **Phase 2: Update** — Brings the current OS to the latest minor version and reboots
-* **Phase 3: Upgrade** — Runs LEAPP preupgrade analysis, fetches and reviews the report, then triggers the final transformation to RHEL 10
-* **Phase 4: Post-Upgrade Verification** — After reboot into RHEL 10, the role automatically:
-  ** Resets the Python interpreter to `/usr/bin/python3` (since Python 3.9 no longer exists)
-  ** Refreshes Ansible facts to get accurate system state
-  ** Validates the OS version and kernel contain RHEL 10 indicators
-  ** Confirms RHEL 10 repositories are enabled
-  ** Validates Red Hat GPG keys
-  ** Detects failed systemd units
-  ** Cleans up LEAPP packages and DNF metadata
-  ** Scans for configuration conflicts (`.rpmnew` and `.rpmsave` files)
+=== Show
 
-=== Dependencies
+**What I say:**
 
-The role requires external Ansible roles that must be installed:
+"Before we upgrade anything, we need to tell AAP how to register these systems with Red Hat. That means Red Hat Subscription Manager credentials. Now, a bad way to do this would be to paste a username and password into a playbook. We are *not* going to do that. Instead, we'll store them in an AAP credential — encrypted, kept out of source control, and injected into the job only at runtime. Let me show you."
 
-* `role-rhsm-registration` — Handles Red Hat Subscription Manager registration
-* `role-insights-registration` — Manages Red Hat Insights registration (mandatory for LEAPP pre-upgrade analysis)
+**What I do:**
 
-NOTE: If AAP is configured to automatically download roles, nothing else needs installing.
+. Log in to the *AAP Controller* at the URL provided for your session.
 
-image::aap-job-config.png[AAP Job Settings, width=600]
+. Navigate to *Credentials* in the left sidebar.
 
-The role automatically installs required packages:
-* `LEAPP-upgrade` — The core upgrade engine
-* `python3-dnf-plugin-versionlock` — Manages package constraints during upgrade
+. Open the *RHSM credential*. This is a custom credential type that securely stores your Red Hat username and password for subscription management, created for this demo.
 
-== Prerequisites
+. Enter the details:
+* *Username:* your Red Hat username (the one you use to log into access.redhat.com)
+* *Password:* your Red Hat account password
 
-* AAP Controller with network access to your RHEL hosts
-* RHEL 9 systems to be upgraded (at least 2 GB free memory for safety)
-* Valid Red Hat subscription credentials
-* Insights registration enabled on target systems
-
-== Part 1: Configure RHSM Credentials in AAP
-
-=== Step 1: Access AAP Controller
-
-Log in to your AAP Controller at the URL provided by your instructor.
-
-=== Step 2: Configure the RHSM Machine Credential
-
-. Navigate to **Credentials** in the left sidebar.
-. Click **RHSM credential**. This is a custom credential type that securely stores your Red Hat username and password for subscription management created for this demo.
-. Enter the following details:
-  ** **Username:** Enter your Red Hat username (the one you use to log into access.redhat.com)
-  ** **Password:** Enter your Red Hat account password
-. Click **Save**.
-
-image::rhsm-credential.png[RHSM Credential, width=600]
+. Click *Save*.
++
+image::rhsm-credential.png[RHSM Credential configuration in AAP,width=600]
 
 [WARNING]
 ====
-Never hardcode credentials in playbooks. Always use AAP credentials and pass them as variables to the role. This lab demonstrates how to properly inject credentials via extra variables.
+Use this moment to reinforce the security point out loud: *never hardcode credentials in playbooks.* Always use AAP credentials and pass them in as variables. The demo is deliberately built this way to model the right pattern.
 ====
 
-== Part 2: Execute the Workflow (Four Nodes – Expected Failure)
+**What they should notice:**
 
-In this part, you will run a workflow configured with four nodes and observe why it fails.
+* The secret lives in AAP, encrypted — not in the role, not in a playbook, not in Git.
+* The same credential can be reused across many jobs and workflows without ever exposing the password.
 
-=== Understanding the Workflow Structure
+**Business value callout:**
 
-The workflow consists of five sequential steps (nodes in the workflow template). Each workflow step triggers a job template, and the job templates correspond directly to the role's internal task phases:
+"This is a small step, but it's the difference between a demo and a *production-ready pattern*. Secrets stay out of your source control and out of your logs, and your automation is auditable. Your security team will thank you."
 
-[cols="1,2,3",options="header"]
-|===
-| Workflow Step | Job Template | What This Step Does
+**If asked:**
 
-| Step 1
-| `LEAPP 01: Preflight`
-| Validates system requirements (memory, disk space, OS compatibility) — will succeed on all nodes
+Q: "What credential type is this?"::
+A: "It's a custom credential type defined for this scenario that maps the Red Hat username and password into the variables the registration role expects. AAP lets you define custom credential types so secrets are injected exactly where automation needs them, without ever being written into playbooks."
 
-| Step 2
-| `LEAPP 02: RHSM Registration`
-| Registers systems with Red Hat Subscription Manager — will succeed on all nodes
+'''
 
-| Step 3
-| `LEAPP 03: Insights Registration`
-| Registers systems with Red Hat Insights (required for LEAPP analysis) — will succeed on all nodes
+[#part-2]
+== Part 2 — Act 1: Run the workflow on four nodes (the safe failure)
 
-| Step 4
-| `LEAPP 04: Upgrade Execution`
-| Executes the upgrade (repositories, package updates, LEAPP transformation) — will fail on node3 and node4 during Step 1 preflight checks
+=== Know
 
-| Step 5
-| `LEAPP 05: Post-Upgrade Verification`
-| Post-upgrade validation (OS version, kernel, services) — will not run due to Step 4 failure on node3 and node4
-|===
+_This is the most important part of the demo. You'll launch the workflow against all four nodes and watch it *fail safely* on the two bad candidates — `node3` (insufficient total RAM) and `node4` (RHEL 8). The preflight gate catches them before any destructive change happens. Set this up as the "aha" moment._
 
-**The problem:** Step 4 (Upgrade Execution) targets four nodes (`node1,node2,node3,node4`), but:
+Recall the fleet:
 
-* **node1** — RHEL 9.5 with sufficient memory (≥2 GB) — upgrade succeeds
-* **node2** — RHEL 9.7 with sufficient memory (≥2 GB) — upgrade succeeds
-* **node3** — RHEL 9 but with **less than 2 GB free memory** — preflight check fails, upgrade aborted
-* **node4** — **RHEL 8** (not RHEL 9) — preflight check fails immediately, incompatible OS version
+* *node1* — RHEL 9.5, ~4 GB RAM → upgrade succeeds
+* *node2* — RHEL 9.7, ~4 GB RAM → upgrade succeeds
+* *node3* — RHEL 9, *< 2 GB total RAM (~1.5 GB)* → preflight fails, upgrade aborted
+* *node4* — *RHEL 8* (not RHEL 9) → preflight fails, incompatible OS
 
-**Important note about RHEL 9.x versions:** You do not need to be on any specific RHEL 9 minor version (such as 9.6) to upgrade to RHEL 10. The role's upgrade execution process normalizes the system through multiple internal steps:
+=== Show
 
-* **Repository Setup** — The role sets RHEL 9.6 as the intermediate target and prepares repositories. This aligns all RHEL 9.x systems to a common minor version baseline.
-* **Package Update** — Brings the system to the latest available version within RHEL 9.x.
-* **LEAPP Transformation** — Runs LEAPP preupgrade analysis and final RHEL 10 transformation.
+**What I say:**
 
-This design allows you to start an upgrade from node1 (RHEL 9.5) and node2 (RHEL 9.7) without requiring any pre-upgrade manual version alignment.
+"Now the fun part. I'm going to launch the upgrade workflow against *all four* nodes at once — including the two we know are bad candidates. I'm doing this on purpose. I want you to see what happens when you point automation at systems that shouldn't be upgraded. In a manual world, this is where things go wrong. Let's see what Leapp-O-Matic does instead."
 
-This scenario demonstrates why the role's preflight validation is critical: it catches incompatible or under-resourced systems **before** attempting a destructive upgrade, preventing data loss or system corruption.
+**What I do:**
 
-=== Step 1: Launch the Workflow
+. Navigate to *Templates* → *Workflow Templates* and choose `WORKFLOW: Leapp-O-Matic RHEL 10 Migration`.
 
-. Navigate to **Templates** > **Workflow Templates** and choose `WORKFLOW: Leapp-O-Matic RHEL 10 Migration`.
-. Click **Launch**.
-. When prompted for inventory, ensure the following are set:
-  ** **Inventory:** Demo Inventory
-  ** **Limit**: Leave blank to target all nodes in the inventory
-. Next screen:
-  ** **Target nodes:** Configured to `node1,node2,node3,node4`.
+. Click *Launch*.
 
-image::all-nodes.png[Nodes selection, width=600]
+. When prompted for inventory, confirm:
+* *Inventory:* Demo Inventory
+* *Limit:* leave blank to target all nodes in the inventory
 
-. Click **Next** and then **Launch**.
-
-image::wf-start.png[Workflow launch, width=600]
-
-=== Step 2: Observe the Execution fail
-
-Watch the workflow execution in real-time. The first time (all four nodes execution) will fail in preflight phase as node3 and node4 do not meet the requirements. 
-
- ** **node3** — **FAILS during preflight checks:** Memory check fails (`ERROR: Insufficient memory. Current: 1.5 GB, Required: 2.0 GB`)
-
-image::node3-fail.png[Node 3 Failure, width=600]
-
-  ** **node4** — **FAILS during preflight checks:** OS version check fails (`ERROR: Unsupported operating system. Expected: RHEL 9, Found: RHEL 8`)
-
-image::node4-fail.png[Node 4 Failure, width=600]
-
-This scenario demonstrates the role's critical safety features: **the preflight validation catches incompatible systems (wrong OS version) and under-resourced systems (insufficient memory) before any destructive operations occur.** This prevents data loss and system corruption.
-
-=== Step 3: Review the Job Output
-
-When running, you can click on the different workflow nodes to see the detailed output of each job template. For example, click into **LEAPP 01: Preflight** to see the preflight checks for each node.
-
-Look for messages like:
-[source]
-----
-TASK [role-rhel10-upgrader : Perform pre-flight checks for RHEL 10 upgrade] ****
-fatal: [node3]: FAILED! => {"msg": "Preflight check failed: Insufficient free memory", "free_memory_mb": 1536, "required_memory_mb": 2048}
-
-fatal: [node4]: FAILED! => {"msg": "Preflight check failed: OS version not supported", "ansible_distribution": "RedHat", "ansible_distribution_version": "8.0"}
-----
-
-These errors confirm the role's validation working correctly: **node3 fails due to insufficient memory (1.5 GB < 2.0 GB required), and node4 fails because it is RHEL 8 instead of RHEL 9.** This demonstrates why the preflight phase is mandatory — it stops incompatible upgrades before they cause system damage.
-
-image::nodes-fail-summary.png[Failed Nodes Summary, width=600]
-
-== Part 3: Execute the Workflow (Two Nodes – Expected Success)
-
-In this part, you will run the workflow with only node1 and node2, which meet all requirements and will upgrade successfully.
-
-=== Step 1: Observe the Execution Succeed
-
-Execute the workflow again with only node1 and node2 as targets. This time, the workflow will complete successfully across node1 and node2 target nodes.
-
-. Navigate to **Templates** > **Workflow Templates** and choose `WORKFLOW: Leapp-O-Matic RHEL 10 Migration`.
-. Click **Launch**.
-. When prompted for inventory, ensure the following are set:
-  ** **Inventory:** Demo Inventory
-  ** **Limit**: Write `node1,node2` to target only those two nodes. 
-
-image::node-limit.png[AAP Job Settings, width=600]
-
-. Next screen:
-  ** **Target nodes:** Configured to `node1,node2` (all in parallel)
-
-image::nodes-selection.png[Nodes Selection, width=600]
-
-Watch the workflow as it executes correctly in sequence:
-
-. **Node 1 starts:** The five workflow nodes execute in order for node1:
-  .. **LEAPP 01: Preflight** — System validation on node1 passes
-  .. **LEAPP 02: RHSM Registration** — node1 registers with Red Hat Subscription Manager
-  .. **LEAPP 03: Insights Registration** — node1 registers with Red Hat Insights
-  .. **LEAPP 04: Upgrade Execution** — All five role task phases run sequentially:
-     ... Phase 1: Repositories configured for RHEL 10
-     ... Phase 2: System updated to latest RHEL 9.x and reboots
-     ... Phase 3: LEAPP preupgrade analysis runs, report is generated and reviewed
-     ... Phase 3 (continued): Final RHEL 10 transformation executes
-     ... Reboot into RHEL 10 occurs
-  .. **LEAPP 05: Post-Upgrade Verification** — node1 validates RHEL 10 OS version, kernel, GPG keys, services, and cleans up upgrade artifacts
-
-. **Node 1 completes successfully** — The role validates that node1 is now running RHEL 10, resets the Python interpreter to `/usr/bin/python3`, and confirms all critical systemd services are running.
-
-. **Node 2 starts:** Only after node1 finishes, node2 begins the same sequence.
-  .. Repeats all five workflow nodes and five role task phases in order
-  .. Succeeds identically to node1 without any lock contention
-
+. On the next screen, confirm the target nodes are set to `node1,node2,node3,node4`.
 +
-During Phase 1 (Repositories), the role normalizes node1 and node2 to RHEL 9.6 before proceeding with the upgrade. You do not need to manually align RHEL 9.x versions — the role handles this automatically.
+image::all-nodes.png[Workflow targeting all four nodes,width=600]
 
-. **Phase 5 (Post-Upgrade Verification)** will succeed on selected nodes — The role validates RHEL 10 OS version, kernel, GPG keys, services, and cleans up upgrade artifacts.
+. Click *Next*, then *Launch*.
++
+image::wf-start.png[Workflow starting in AAP,width=600]
 
-=== Step 2: Review Successful Job Output
+. Watch the execution in real time. Preflight runs first, and the workflow *fails* on the two bad candidates:
+* *node3* fails during preflight — the total-RAM assertion fails (`The system must have at least 2GB of total RAM for the upgrade. Detected: 1536 MB`)
++
+image::node3-fail.png[Node 3 failing at preflight due to insufficient total RAM,width=600]
+* *node4* fails during preflight — the RHEL 9 assertion fails (`This role is intended for RHEL 9 systems only. Detected major version: 8`)
++
+image::node4-fail.png[Node 4 failing at preflight due to unsupported OS version,width=600]
 
-Click into the **LEAPP 04: Upgrade Execution** job for Node 1. You will see successful task output like:
-
+. Click into the *LEAPP 01: Preflight* job to show the detailed output for each node. The failures are plain Ansible assertions, and the role's `rescue` block then logs the reason and stops the host. Point out messages like:
++
 [source]
 ----
-TASK [role-rhel10-upgrader : Perform pre-flight checks] ****
-ok: [node1] => {"preflight_status": "passed", "free_memory_mb": 2560}
+TASK [role-rhel10-upgrader : Verify system has enough total memory for the upgrade] ***
+fatal: [node3]: FAILED! => {"assertion": "ansible_facts['memtotal_mb'] >= 2048", "evaluated_to": false, "msg": "The system must have at least 2GB of total RAM for the upgrade. Detected: 1536 MB"}
 
-TASK [role-rhel10-upgrader : Configure repositories and lock release version] ****
-ok: [node1] => {"changed": true, "repositories_configured": true}
+TASK [role-rhel10-upgrader : Verify system is RHEL 9] ***
+fatal: [node4]: FAILED! => {"assertion": "ansible_facts['distribution_major_version'] == \"9\"", "evaluated_to": false, "msg": "This role is intended for RHEL 9 systems only. Detected major version: 8"}
+
+TASK [role-rhel10-upgrader : Log preflight failure reason] ***
+ok: [node3] => {"msg": "Host node3 did not meet prerequisites for RHEL 10 upgrade. Reason: [Verify system has enough total memory for the upgrade] The system must have at least 2GB of total RAM for the upgrade. Detected: 1536 MB"}
+
+TASK [role-rhel10-upgrader : Fail the host] ***
+fatal: [node3]: FAILED! => {"msg": "Preflight checks failed for node3. See the log above for details."}
+----
++
+image::nodes-fail-summary.png[Summary of failed nodes in the workflow,width=600]
+
+**What I say (while the failures show):**
+
+"Look at what just happened. Node3 and node4 *failed* — but read *where* they failed: at preflight. That's the safety gate, the very first phase, *before* the role touches a single package or repository. Node3 was stopped because it doesn't have the 2 GB of RAM the upgrade needs. Node4 was stopped because it's on RHEL 8, which can't go straight to RHEL 10.
+
+Here's the crucial point: neither of these systems is broken. They're exactly as they were before I hit Launch. The automation refused to put them in a dangerous state. *That* is 'fail safe, not fail late.'"
+
+**What they should notice:**
+
+* The failures happen at *preflight* — the first phase — not during the destructive upgrade.
+* The bad candidates are left *untouched and healthy*, not half-upgraded.
+* The error messages are specific and actionable — a total-RAM shortfall on node3, wrong OS version on node4.
+* Because the steps run in sequence, the destructive Upgrade Execution step *never ran* against node3 and node4.
+
+**Business value callout:**
+
+"Imagine this at fleet scale. Instead of discovering at 2 a.m. that a memory-starved host bricked itself halfway through an upgrade, the automation told you *up front*, before any risk, exactly which hosts aren't ready and why. That's the difference between an upgrade you dread and one you can schedule with confidence."
+
+**If asked:**
+
+Q: "So the whole workflow failed?"::
+A: "The workflow reported failures for the two bad nodes, but the *good* nodes were validated fine. The point of this run is to show the safety behavior. In practice you'd remediate or exclude the bad hosts — which is exactly what we do next, by targeting only the compatible nodes."
+
+Q: "Could node1 and node2 have been upgraded in this same run?"::
+A: "They pass preflight, yes. For the demo we deliberately re-run against just the good nodes so we can watch a clean, uninterrupted success. In production you'd typically resolve or exclude the failing hosts and let the compatible ones proceed."
+
+Q: "What if I want the workflow to keep going for the healthy hosts even when some fail?"::
+A: "AAP workflows are flexible — you can configure convergence and failure behavior per node. This demo keeps it simple and sequential so the safety story is crystal clear."
+
+'''
+
+[#part-3]
+== Part 3 — Act 2: Run the workflow on two nodes (the clean success)
+
+=== Know
+
+_Now you'll re-run the workflow targeting only `node1` and `node2` — the compatible nodes — and watch them upgrade cleanly to RHEL 10. This is where you show the payoff: hands-off, validated, end-to-end upgrades, including automatic version normalization from different RHEL 9 minor versions._
+
+=== Show
+
+**What I say:**
+
+"Now let's point the same workflow at just our two good candidates — node1 and node2 — and watch it do the whole job, end to end, hands off. Remember, these two are on *different* minor versions, 9.5 and 9.7. Watch how the role handles that automatically."
+
+**What I do:**
+
+. Navigate to *Templates* → *Workflow Templates* and choose `WORKFLOW: Leapp-O-Matic RHEL 10 Migration`.
+
+. Click *Launch*.
+
+. When prompted for inventory, confirm:
+* *Inventory:* Demo Inventory
+* *Limit:* enter `node1,node2` to target only those two nodes
++
+image::node-limit.png[Limiting the workflow to node1 and node2,width=600]
+
+. On the next screen, confirm the target nodes are `node1,node2`.
++
+image::nodes-selection.png[Node selection for the successful run,width=600]
+
+. Launch the workflow and narrate as it runs through the five steps in order for each node:
+.. *LEAPP 01: Preflight* — system validation passes
+.. *LEAPP 02: RHSM Registration* — the node registers with Red Hat Subscription Manager
+.. *LEAPP 03: Insights Registration* — the node registers with Red Hat Insights
+.. *LEAPP 04: Upgrade Execution* — the role runs its phases in sequence: repositories configured, system updated to the latest RHEL 9.x and rebooted, LEAPP pre-upgrade analysis run and reviewed, then the final transformation to RHEL 10 and a reboot into RHEL 10
+.. *LEAPP 05: Post-Upgrade Verification* — validates RHEL 10 OS version, kernel, GPG keys, and services, and cleans up upgrade artifacts
+
+. When the run completes, show the successful result.
++
+image::nodes-success.png[Successful upgrade of node1 and node2,width=600]
+
+. Click into *LEAPP 04: Upgrade Execution* for node1 to show clean task output. The role runs its phases in order — repositories, package update, then the LEAPP pre-upgrade analysis and the upgrade itself:
++
+[source]
+----
+TASK [role-rhel10-upgrader : Install python3-dnf-plugin-versionlock] ****
+changed: [node1]
+
+TASK [role-rhel10-upgrader : Lock the release version to 9.6] ****
+changed: [node1]
 
 TASK [role-rhel10-upgrader : Update all packages to the latest available versions] ****
-ok: [node1] => {"changed": true, "packages_updated": 156}
+changed: [node1]
 
-TASK [role-rhel10-upgrader : Perform the RHEL 10 upgrade] ****
-ok: [node1] => {"LEAPP_status": "transformation_complete", "rebooted": true}
+TASK [role-rhel10-upgrader : Install the LEAPP upgrade tooling] ****
+changed: [node1]
 
-TASK [role-rhel10-upgrader : Perform the RHEL 10 post upgrade] ****
-ok: [node1] => {"os_version": "10.0", "kernel_el10": true, "python_reset": true, "services_healthy": true}
+TASK [role-rhel10-upgrader : Running pre-upgrade checks with LEAPP] ****
+changed: [node1]
+
+TASK [role-rhel10-upgrader : Fetch pre-upgrade report] ****
+ok: [node1]
+
+TASK [role-rhel10-upgrader : Fail if pre-upgrade checks did not pass] ****
+skipping: [node1]
+
+TASK [role-rhel10-upgrader : Running the RHEL 10 upgrade with LEAPP] ****
+changed: [node1]
+
+TASK [role-rhel10-upgrader : Reboot the system to complete the upgrade] ****
+changed: [node1]
 ----
++
+[NOTE]
+====
+The `Fail if pre-upgrade checks did not pass` task is *skipped* here because LEAPP's pre-upgrade analysis returned success (`rc == 0`). On a host where LEAPP flags a blocker, that task fires and stops the upgrade before the destructive `leapp upgrade` step ever runs — the same "fail safe" gate, enforced by LEAPP itself.
+====
 
-Then click into **LEAPP 05: Post-Upgrade Verification** to see the validation tasks complete successfully.
+**What I say (during the run):**
 
-image::nodes-success.png[Successful Upgrade, width=600]
+"Notice what I did *not* have to do. I didn't manually align node1 and node2 to the same minor version first. During the repositories phase, the role normalizes *any* RHEL 9.x host — 9.5, 9.7, whatever — to a common RHEL 9.6 baseline before upgrading to RHEL 10. That mixed-version mess I described at the start? The role just absorbs it.
 
-=== Step 3: Compare the Two Workflow Runs
+And at the end, the role doesn't just say 'done.' It *verifies*: it confirms the OS is really RHEL 10, checks the kernel, resets the Python interpreter, validates repositories and GPG keys, and makes sure critical services are healthy. You get a system that's not just upgraded, but *confirmed* upgraded."
 
-[cols="2,3,3",options="header"]
-|===
-| Aspect | Four-Node Workflow (Partial Failure) | Two-Node Workflow (Succeeded)
+**What they should notice:**
 
-| Target Nodes
-| Four nodes: `node1` (RHEL 9.5, 4 GB RAM), `node2` (RHEL 9.7, 4 GB RAM), `node3` (RHEL 9, 1.5 GB RAM), `node4` (RHEL 8, 4 GB RAM)
-| Two nodes: `node1` (RHEL 9.5, 4 GB RAM), `node2` (RHEL 9.7, 4 GB RAM)
+* Both nodes upgrade successfully *despite* starting on different minor versions — automatic version normalization at work.
+* The upgrade is fully hands-off — no manual per-host steps between launch and a verified RHEL 10 system.
+* The role *verifies* the result rather than assuming success.
+* Running serially gives clean, predictable, per-node reporting.
 
-| Workflow Steps 1–3 Results
-| **node1** and **node2** pass Steps 1–3; **node3** and **node4** fail at Step 1 (Preflight)
-| Both target nodes pass Steps 1–3
+**Business value callout:**
 
-| Step 4 Results (Upgrade Execution)
-| **node1** ✓ Succeeds; **node2** ✓ Succeeds; **node3** ✗ Fails (insufficient memory); **node4** ✗ Fails (RHEL 8)
-| **node1** ✓ Succeeds; **node2** ✓ Succeeds
+"This is the payoff. Two systems, different starting points, upgraded to RHEL 10 and verified — with a single workflow launch and zero manual host-by-host work. Scale that to hundreds of hosts and you've turned a multi-week, high-anxiety project into a repeatable, schedulable operation."
 
-| RHEL Version Normalization
-| The role automatically normalizes node1 (9.5) and node2 (9.7) to RHEL 9.6 as the intermediate target before upgrading to RHEL 10. No manual version alignment needed.
-| The role automatically normalizes node1 (9.5) and node2 (9.7) to RHEL 9.6 before upgrading to RHEL 10.
+**If asked:**
 
-| Why Failures Occur
-| Preflight validation catches real incompatibilities: node3 has insufficient memory, node4 is wrong OS version. But node1 and node2 succeed despite different minor versions because the role handles version normalization.
-| Both nodes meet all requirements and upgrade successfully. Version differences (9.5 vs 9.7) are handled transparently by the role's internal normalization.
+Q: "Do I need every host on the same RHEL 9 minor version first?"::
+A: "No — and that's a key design point. The role normalizes any RHEL 9.x (9.5, 9.6, 9.7, …) to RHEL 9.6 as the intermediate target during the repositories phase. No manual pre-upgrade version alignment needed."
 
-| Step 5 Result (Post-Upgrade Verification)
-| Never runs on node3 and node4 — Step 4 failures prevent it
-| Runs successfully on both nodes after Step 4 completion
+Q: "Why run serially instead of all at once?"::
+A: "Serial execution gives predictable behavior, clean error reporting, and the ability to catch a problem on one host before moving to the next. For very large fleets you can tune parallelism, but for a clear demo — and for cautious production rollouts — serial is easy to reason about."
 
-| Key Learning
-| The role's preflight checks prevent destructive operations on incompatible/under-resourced systems — protecting data and system integrity
-| With compatible systems, the serial workflow succeeds completely
+Q: "Is the role idempotent? What if I re-run it?"::
+A: "Yes. Re-running on a host that's already RHEL 10 is safe — it skips the upgrade phases. That makes retries and troubleshooting straightforward."
 
-| Time
-| Faster (parallel)
-| Slower (serial)
-|===
+'''
 
-== Part 4: Verification and Post-Upgrade Checks
+[#part-4]
+== Part 4 — Verify the upgrade and handle post-upgrade tasks
 
-Once both workflows have completed, verify the upgrade on the nodes that succeeded.
+=== Know
 
-=== Verify Node Upgrades Manually
+_To close the loop, show that the upgraded nodes really are on RHEL 10 and walk through the post-upgrade housekeeping the role surfaces — most importantly, configuration-file conflicts (`.rpmnew` / `.rpmsave`) that a responsible upgrade never auto-applies._
 
-Once the corrected workflow completes, log into each upgraded node to confirm the upgrade:
+=== Show
 
+**What I say:**
+
+"Let's prove it. I'll SSH into one of the upgraded nodes and confirm it's genuinely RHEL 10 — and then show you the one thing the role deliberately does *not* do automatically, because doing it automatically would be dangerous."
+
+**What I do:**
+
+. Confirm the OS version, kernel, and system state on an upgraded node:
++
 [source,bash]
 ----
 ssh node1
@@ -299,19 +291,18 @@ cat /etc/os-release | grep VERSION_ID
 uname -r
 sudo systemctl is-system-running
 ----
-
++
 Expected output:
++
 [source]
 ----
 VERSION_ID="10.0"
-6.11.x-x-generic el10 (or similar RHEL 10 kernel version)
+6.11.x-x el10 (or similar RHEL 10 kernel version)
 running
 ----
 
-=== Check for Configuration Conflicts
-
-The role reports any configuration conflicts (`.rpmnew` / `.rpmsave` files) in `/root/upgrade_report.txt`. Review them:
-
+. Review configuration conflicts. The role reports any `.rpmnew` / `.rpmsave` files in `/root/upgrade_report.txt`:
++
 [source,bash]
 ----
 ssh node1
@@ -319,98 +310,61 @@ sudo cat /root/upgrade_report.txt
 sudo find /etc -name "*.rpmnew" -o -name "*.rpmsave"
 ----
 
-These require manual review (e.g., `/etc/ssh/sshd_config.rpmnew`) to decide whether to adopt new defaults or keep old configs. The role does not auto-apply them to prevent breaking critical services.
-
-=== Verify Repository Configuration
-
-Confirm RHEL 10 repositories are enabled:
-
+. Confirm the RHEL 10 repositories are enabled:
++
 [source,bash]
 ----
 ssh node1
 sudo subscription-manager repos --list-enabled | grep rhel-10
 ----
-
++
 Expected output:
++
 [source]
 ----
 Repo ID: rhel-10-for-x86_64-baseos-rpms
 Repo ID: rhel-10-for-x86_64-appstream-rpms
 ----
 
-== Key Takeaways
+**What I say (on config conflicts):**
 
-. **Preflight Validation is Critical:** The role's preflight phase catches incompatible systems (wrong OS version) and under-resourced systems (insufficient memory) **before** any destructive operations. This prevents data loss and system corruption. In the four-node scenario, node3 and node4 fail safely at preflight, not during the destructive upgrade phase.
+"Here's an important detail. When RPM updates a package whose config file you've customized, it doesn't silently overwrite your changes — it drops a `.rpmnew` file next to your config so *you* can decide what to keep. The role finds these and *reports* them, but it never auto-applies them. Blindly adopting new defaults for something like `sshd_config` could lock you out of a box. So this stays a deliberate, human decision — and the role hands you the exact list."
 
-. **Know Your Prerequisites:** RHEL 10 upgrades require:
-    ** **Any RHEL 9.x** as the source OS (9.5, 9.6, 9.7, etc. — the role normalizes to RHEL 9.6 during Phase 1)
-    ** At least 2 GB free memory during upgrade
-    ** Red Hat subscription with appropriate entitlements
-    ** Red Hat Insights registration for LEAPP analysis
-+
-The role's intelligent version normalization means you don't need to manually upgrade your RHEL 9.5 systems to RHEL 9.6 before upgrading to RHEL 10 — the role handles this transparently.
+**What they should notice:**
 
-. **RHEL 9.x Version Normalization:** You do not need to be on a specific RHEL 9 minor version (such as 9.6) to upgrade to RHEL 10. The role automatically normalizes **any RHEL 9.x** (9.5, 9.6, 9.7, etc.) to RHEL 9.6 as the intermediate target during Phase 1. This eliminates pre-upgrade version alignment work and makes the upgrade process more flexible for mixed-version environments.
+* The upgraded node genuinely reports `VERSION_ID="10.0"` and an el10 kernel — verifiable proof, not a claim.
+* RHEL 10 repositories are enabled and correct.
+* Config conflicts are *surfaced for review*, not auto-applied — a safety-first design choice.
 
-. **Sequential Execution Matters:** Running upgrades serially ensures predictable behavior, clean error reporting, and the ability to debug issues on one node before proceeding to the next.
+**Business value callout:**
 
-. **Credential Management:** AAP separates credentials from playbook code. Always pass RHSM credentials via job extra variables or AAP credentials, never hardcode them.
+"Even the cleanup is done responsibly. The upgrade is verified, and anything that genuinely needs a human decision — like a customized config file — is handed to you as a clear list instead of being silently overwritten. That's the kind of care that makes teams trust automation with their production fleet."
 
-. **Intelligent Gatekeeping:** The role uses LEAPP's JSON report to make safe upgrade decisions, not running blindly. Even if preflight passes, LEAPP analysis may identify compatibility issues that prevent the upgrade.
+**If asked:**
 
-. **Post-Upgrade Validation:** Automated validation of OS version, kernel, GPG keys, and systemd services prevents silent failures and catches issues early.
+Q: "What about the Python interpreter — I heard RHEL 10 changes that?"::
+A: "Right — RHEL 10 no longer ships the old Python 3.9 path. The role's post-upgrade phase resets the interpreter to `/usr/bin/python3` automatically, so you won't trip over it. If you see a 'Python 3.9 not found' message in the logs, that's expected and confirms the role handled it."
 
-. **Configuration Conflicts:** RPM preserves existing configs, leaving `.rpmnew` files that require manual review. Document and communicate this expectation to your teams.
+Q: "We run RHEL on cloud images — anything different?"::
+A: "On AWS/Azure/GCP RHEL images you may see a non-blocking note about stale RHUI repository files. The role reports it and continues; you permanently resolve it by re-registering the host for RHEL 10 content. On-prem hosts aren't affected."
 
-. **Idempotency:** The role is idempotent. Re-running it on a RHEL 10 system is safe and will skip upgrade phases, making troubleshooting and retry scenarios straightforward.
+'''
 
-== Troubleshooting
+[#summary]
+== Demo summary
 
-[cols="2,3",options="header"]
-|===
-| Issue | Resolution
+=== What we demonstrated
 
-| Preflight fails: "Insufficient free memory"
-| The target node has less than 2 GB free memory. LEAPP and subscription-manager need this headroom during the upgrade. Add more memory to the node or stop unnecessary services to free RAM before retrying.
+In this demo you showed how Leapp-O-Matic turns a high-risk manual chore into a safe, repeatable operation:
 
-| Preflight fails: "Unsupported operating system"
-| The target system is not RHEL 9. This role only upgrades RHEL 9 to RHEL 10. Verify the node is actually running RHEL 9 (`cat /etc/os-release`). RHEL 8 or earlier cannot be upgraded directly to RHEL 10; upgrade to RHEL 9 first.
+. *Secure credentials* — RHSM credentials configured in AAP and injected at runtime, never hardcoded.
+. *Fail safe, not fail late* — the four-node run stopped `node3` (insufficient total RAM) and `node4` (RHEL 8) at preflight, leaving them untouched and healthy.
+. *Clean, hands-off upgrade* — the two-node run upgraded `node1` (9.5) and `node2` (9.7) to RHEL 10 end to end, absorbing the minor-version difference through automatic normalization.
+. *Verified results and responsible cleanup* — the role confirmed OS version, kernel, repositories, and services, and surfaced config conflicts for human review instead of overwriting them.
 
-| Preflight fails: "System has non-standard configuration"
-| The target system has other issues detected by the preflight phase (e.g., unsupported packages, missing dependencies, kernel issues). Review the complete preflight output in the job logs for specific details.
+=== Presenter transition
 
-| "LEAPP report indicated issues; aborting upgrade"
-| LEAPP analysis found incompatibilities (e.g., deprecated packages, known broken applications). Review the LEAPP report in `/var/log/LEAPP/LEAPP-report.json` on the target system. Address the reported incompatibilities or update them to compatible versions before retrying.
-
-| "Python 3.9 not found" (post-reboot)
-| This is expected and handled automatically by the post-upgrade phase. If you see it in the job output, it confirms the role properly reset the Python interpreter to `/usr/bin/python3`.
-
-| ".rpmnew configuration files present"
-| These require manual review. SSH into the node and use `diff /etc/file /etc/file.rpmnew` to compare and decide whether to adopt new defaults. Use `mv /etc/file.rpmnew /etc/file` or `rm /etc/file.rpmnew` as appropriate.
-
-| "stale RHUI repository files" error (on cloud RHEL images)
-| This is expected on AWS/Azure/GCP RHEL images and non-blocking. The role reports it but continues. Permanently fix by re-registering the host for RHEL 10 content. This does not affect on-prem (libvirt/bare-metal) hosts.
-
-| Node memory too low during upgrade
-| Ensure at least 2 GB free memory on the target node. On memory-constrained instances (AWS t3.micro/t3.small), upgrade may fail even if preflight passes because subscription-manager and dnf compete for RAM during concurrent operations. Add more memory or use larger instances.
-
-| Job hangs during reboot phase
-| The role waits for the system to come back online after reboot. If it hangs, verify network connectivity and that SSH is still functional on the target node. Check the target node's console or BIOS for boot issues.
-
-| Multiple nodes in same workflow have different failure reasons
-| This is normal and demonstrates why the role's validation is important. Each node is independently validated; some may pass (and upgrade) while others fail due to their specific configuration. Review each node's output separately to understand why it passed or failed.
-|===
-
-== Next Steps
-
-* Review the role repository: https://gitlab.com/ansible-ssa/role-rhel10-upgrader
-* Explore the LEAPP upgrade process: https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/html-single/upgrading_from_rhel_9_to_rhel_10/index
-* Read about Red Hat Insights integration: https://docs.redhat.com/en/documentation/red_hat_insights/1-latest
-* Plan a production upgrade strategy for your environment
-
-== Additional Resources
-
-* **Red Hat Subscription Management:** https://docs.redhat.com/en/documentation/subscription_central/1-latest
-* **Upgrading from RHEL 9 to RHEL 10 (LEAPP):** https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/html-single/upgrading_from_rhel_9_to_rhel_10/index
-* **RHEL 10 documentation:** https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10
-* **Ansible documentation:** https://docs.ansible.com/ansible/latest/
+[NOTE]
+====
+*Presenter tip:* Land the plane on the contrast you just showed: "You saw the same workflow do two things — *refuse* to break the systems that weren't ready, and *cleanly upgrade* the ones that were. Safety and automation, together. That's what makes a fleet-wide RHEL 10 migration something you can actually plan." Then move to xref:99-conclusion.adoc[Wrap-Up & Q&A].
+====
