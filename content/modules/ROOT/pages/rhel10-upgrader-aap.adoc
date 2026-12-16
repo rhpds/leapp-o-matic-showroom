@@ -30,7 +30,9 @@ _Credentials are never stored in the role or the playbooks. Instead, the RHSM us
 
 **What I do:**
 
-. Log in to the *AAP Controller* at the URL provided for your session.
+. Open the *AAP* tab in Showroom. Sign in with the *Username* and *Password* in the *Ansible Automation Platform Controller* section of your RHDP service's connection information. If the tab doesn't load, open the *Controller URL* from the same section in a separate browser tab.
++
+Do not share the connection information or show your passwords while presenting.
 
 . Navigate to *Credentials* in the left sidebar.
 

@@ -29,7 +29,7 @@ The audience does *not* need deep Ansible expertise. Keep the message business-f
 
 == What You Will Need Before Presenting
 
-* Access to the AAP Controller and the demo environment provided for this session.
+* A provisioned Leapp-O-Matic demo. From Showroom, open the *AAP* tab. Use the *Username* and *Password* in the *Ansible Automation Platform Controller* section of your RHDP service's connection information. That section also lists the *Controller URL* if you want to open AAP in a separate browser tab.
 * A valid Red Hat account with subscription entitlements (used to register systems during the demo).
 * Familiarity with the flow below — do a dry run once before presenting live.
 
