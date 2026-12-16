@@ -1,5 +1,5 @@
 name: modules
-title: Showroom Collection
+title: Leapp-O-Matic - Automated RHEL 10 Upgrades with AAP
 version: ~
 nav:
   - modules/ROOT/nav.adoc
