@@ -1,0 +1,420 @@
+---
+# Leapp-O-Matic CNV — health check
+#
+# Checks:
+#   1. Bastion SSH port open
+#   2. SSH identity + sudo on bastion (sshpass)
+#   3. AAP Controller gateway ping
+#   4. VS Code Server HTTPS
+#   5. Showroom HTTPS
+#   6. AAP: Demo Inventory exists with all 4 nodes
+#   7. AAP: Project "GitLab Playbook RHEL 10 Upgrader" synced
+#   8. AAP: RHSM Credential Type exists
+#   9. AAP: Workshop Credential (SSH key) exists
+#  10. AAP: 5 Leapp job templates exist
+#  11. AAP: Leapp-O-Matic workflow template exists
+#  12. AAP: Ad hoc Ansible ping to all 4 nodes (live connectivity)
+#
+# Run locally:  ansible-playbook qa-automation/healthcheck.yml -e @.user_info.json
+# Showroom:     invoked at /stream/qa/healthcheck (loads /user_data/user_data.yml)
+
+- name: "Health Check: Leapp-O-Matic CNV"
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  pre_tasks:
+    # ── Load user data ────────────────────────────────────────────────────────
+    - name: Look for the Showroom user-data mount
+      ansible.builtin.stat:
+        path: "{{ lom_healthcheck_user_data_file | default('/user_data/user_data.yml') }}"
+      register: _user_data_mount
+      when: controller_url is not defined
+
+    - name: Load student data from Showroom mount
+      ansible.builtin.include_vars:
+        file: "{{ lom_healthcheck_user_data_file | default('/user_data/user_data.yml') }}"
+      when:
+        - controller_url is not defined
+        - _user_data_mount.stat.exists | default(false)
+      no_log: true
+
+    - name: Look for local user_info JSON file
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/../.user_info.json"
+      register: _local_user_info
+      when: controller_url is not defined
+
+    - name: Load student data from local user_info JSON
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../.user_info.json"
+      when:
+        - controller_url is not defined
+        - _local_user_info.stat.exists | default(false)
+      no_log: true
+
+    # ── Derive runtime variables ───────────────────────────────────────────────
+    - name: Resolve runtime variables
+      ansible.builtin.set_fact:
+        _vc: "{{ lom_validate_certs | default(false) | bool }}"
+        _aap_url: "{{ controller_url }}"
+        _aap_user: "{{ controller_username }}"
+        _aap_pass: "{{ controller_password }}"
+        _bastion_host: "{{ bastion_ssh_hostname | default(ssh_hostname) }}"
+        _bastion_port: "{{ bastion_ssh_port | default(ssh_port) | int }}"
+        _bastion_user: "{{ bastion_ssh_user_name | default(ssh_username) }}"
+        _bastion_pass: "{{ bastion_ssh_password | default(ssh_password) }}"
+        _vscode_url: "{{ vscode_server_url }}"
+        _showroom_url: "https://{{ bastion_public_hostname }}"
+        _expected_nodes:
+          - node1
+          - node2
+          - node3
+          - node4
+
+  tasks:
+
+    # ════════════════════════════════════════════════════════════════════════
+    # 1 — Bastion SSH port
+    # ════════════════════════════════════════════════════════════════════════
+
+    - name: "Health: Bastion SSH port open"
+      ansible.builtin.wait_for:
+        host: "{{ _bastion_host }}"
+        port: "{{ _bastion_port }}"
+        timeout: 15
+        state: started
+
+    # ════════════════════════════════════════════════════════════════════════
+    # 2 — SSH identity + sudo on bastion
+    # ════════════════════════════════════════════════════════════════════════
+
+    - name: "Health: Check if sshpass is available"
+      ansible.builtin.command: which sshpass
+      register: _sshpass
+      changed_when: false
+      failed_when: false
+
+    - name: "Health: Bastion SSH login and sudo"
+      ansible.builtin.command:
+        argv:
+          - sshpass
+          - "-p{{ _bastion_pass }}"
+          - ssh
+          - -o
+          - StrictHostKeyChecking=no
+          - -o
+          - ConnectTimeout=15
+          - -p
+          - "{{ _bastion_port }}"
+          - "{{ _bastion_user }}@{{ _bastion_host }}"
+          - hostname -f && sudo -n true
+      register: _bastion_ssh
+      no_log: true
+      failed_when: _bastion_ssh.rc != 0
+      when: _sshpass.rc == 0
+
+    - name: "Health: SSH identity check skipped — sshpass not available"
+      ansible.builtin.debug:
+        msg: "SSH identity check skipped — sshpass not installed; port is confirmed open."
+      when: _sshpass.rc != 0
+
+    # ════════════════════════════════════════════════════════════════════════
+    # 3 — AAP Controller gateway ping
+    # ════════════════════════════════════════════════════════════════════════
+
+    - name: "Health: AAP Controller gateway ping"
+      ansible.builtin.uri:
+        url: "{{ _aap_url }}/api/controller/v2/ping/"
+        validate_certs: "{{ _vc }}"
+        status_code: 200
+        user: "{{ _aap_user }}"
+        password: "{{ _aap_pass }}"
+        force_basic_auth: true
+      register: _aap_ping
+      no_log: true
+
+    - name: "Health: Display AAP version"
+      ansible.builtin.debug:
+        msg: "AAP version: {{ _aap_ping.json.version | default('unknown') }}"
+
+    # ════════════════════════════════════════════════════════════════════════
+    # 4 — VS Code Server HTTPS
+    # ════════════════════════════════════════════════════════════════════════
+
+    - name: "Health: VS Code Server HTTPS accessible"
+      ansible.builtin.uri:
+        url: "{{ _vscode_url }}"
+        validate_certs: false
+        status_code: [200, 302]
+        follow_redirects: safe
+        timeout: 15
+
+    # ════════════════════════════════════════════════════════════════════════
+    # 5 — Showroom HTTPS
+    # ════════════════════════════════════════════════════════════════════════
+
+    - name: "Health: Showroom HTTPS accessible"
+      ansible.builtin.uri:
+        url: "{{ _showroom_url }}"
+        validate_certs: false
+        status_code: [200, 302]
+        follow_redirects: safe
+        timeout: 15
+
+    # ════════════════════════════════════════════════════════════════════════
+    # 6 — AAP: Demo Inventory with all 4 nodes
+    # ════════════════════════════════════════════════════════════════════════
+
+    - name: "Health: AAP Demo Inventory exists"
+      ansible.builtin.uri:
+        url: "{{ _aap_url }}/api/controller/v2/inventories/?name=Demo+Inventory"
+        validate_certs: "{{ _vc }}"
+        status_code: 200
+        user: "{{ _aap_user }}"
+        password: "{{ _aap_pass }}"
+        force_basic_auth: true
+      register: _inventory
+      no_log: true
+
+    - name: "Health: Assert Demo Inventory exists"
+      ansible.builtin.assert:
+        that: _inventory.json.count | int == 1
+        fail_msg: "AAP 'Demo Inventory' not found"
+
+    - name: "Health: Capture Demo Inventory ID"
+      ansible.builtin.set_fact:
+        _inventory_id: "{{ (_inventory.json.results | first).id }}"
+
+    - name: "Health: Get Demo Inventory hosts"
+      ansible.builtin.uri:
+        url: "{{ _aap_url }}/api/controller/v2/inventories/{{ _inventory_id }}/hosts/"
+        validate_certs: "{{ _vc }}"
+        status_code: 200
+        user: "{{ _aap_user }}"
+        password: "{{ _aap_pass }}"
+        force_basic_auth: true
+      register: _inv_hosts
+      no_log: true
+
+    - name: "Health: Assert all 4 nodes present in Demo Inventory"
+      ansible.builtin.assert:
+        that: >-
+          _expected_nodes | difference(_inv_hosts.json.results | map(attribute='name') | list) | length == 0
+        fail_msg: >-
+          Missing nodes in Demo Inventory.
+          Expected: {{ _expected_nodes | join(', ') }}.
+          Found: {{ _inv_hosts.json.results | map(attribute='name') | join(', ') }}
+
+    # ════════════════════════════════════════════════════════════════════════
+    # 7 — AAP: Project synced
+    # ════════════════════════════════════════════════════════════════════════
+
+    - name: "Health: AAP project 'GitLab Playbook RHEL 10 Upgrader' synced"
+      ansible.builtin.uri:
+        url: "{{ _aap_url }}/api/controller/v2/projects/?name=GitLab+Playbook+RHEL+10+Upgrader"
+        validate_certs: "{{ _vc }}"
+        status_code: 200
+        user: "{{ _aap_user }}"
+        password: "{{ _aap_pass }}"
+        force_basic_auth: true
+      register: _project
+      no_log: true
+
+    - name: "Health: Assert project exists and is synced"
+      ansible.builtin.assert:
+        that:
+          - _project.json.count | int == 1
+          - (_project.json.results | first).status == 'successful'
+        fail_msg: >-
+          Project 'GitLab Playbook RHEL 10 Upgrader' not found or not synced.
+          Status: {{ (_project.json.results | first).status | default('missing') }}
+
+    # ════════════════════════════════════════════════════════════════════════
+    # 8 — AAP: RHSM Credential Type
+    # ════════════════════════════════════════════════════════════════════════
+
+    - name: "Health: AAP 'RHSM Credential Type' exists"
+      ansible.builtin.uri:
+        url: "{{ _aap_url }}/api/controller/v2/credential_types/?name=RHSM+Credential+Type"
+        validate_certs: "{{ _vc }}"
+        status_code: 200
+        user: "{{ _aap_user }}"
+        password: "{{ _aap_pass }}"
+        force_basic_auth: true
+      register: _cred_type
+      no_log: true
+
+    - name: "Health: Assert RHSM Credential Type exists"
+      ansible.builtin.assert:
+        that: _cred_type.json.count | int == 1
+        fail_msg: "AAP credential type 'RHSM Credential Type' not found"
+
+    # ════════════════════════════════════════════════════════════════════════
+    # 9 — AAP: Workshop Credential (SSH key)
+    # ════════════════════════════════════════════════════════════════════════
+
+    - name: "Health: AAP 'Workshop Credential' exists"
+      ansible.builtin.uri:
+        url: "{{ _aap_url }}/api/controller/v2/credentials/?name=Workshop+Credential"
+        validate_certs: "{{ _vc }}"
+        status_code: 200
+        user: "{{ _aap_user }}"
+        password: "{{ _aap_pass }}"
+        force_basic_auth: true
+      register: _cred_ssh
+      no_log: true
+
+    - name: "Health: Assert Workshop Credential exists"
+      ansible.builtin.assert:
+        that: _cred_ssh.json.count | int == 1
+        fail_msg: "AAP credential 'Workshop Credential' not found"
+
+    - name: "Health: Capture Workshop Credential ID"
+      ansible.builtin.set_fact:
+        _cred_ssh_id: "{{ (_cred_ssh.json.results | first).id }}"
+
+    # ════════════════════════════════════════════════════════════════════════
+    # 10 — AAP: 5 Leapp job templates
+    # ════════════════════════════════════════════════════════════════════════
+
+    - name: "Health: AAP Leapp job templates exist"
+      ansible.builtin.uri:
+        url: "{{ _aap_url }}/api/controller/v2/job_templates/?name={{ item | urlencode }}"
+        validate_certs: "{{ _vc }}"
+        status_code: 200
+        user: "{{ _aap_user }}"
+        password: "{{ _aap_pass }}"
+        force_basic_auth: true
+      register: _jt_check
+      no_log: true
+      loop:
+        - "Leapp: 01 - Preflight"
+        - "Leapp: 02 - RHSM Registration"
+        - "Leapp: 03 - Insights Registration"
+        - "Leapp: 04 - Upgrade Execution"
+        - "Leapp: 05 - Post-Upgrade Verification"
+
+    - name: "Health: Assert all 5 Leapp job templates exist"
+      ansible.builtin.assert:
+        that: item.json.count | int == 1
+        fail_msg: "Job template '{{ item.item }}' not found in AAP"
+      loop: "{{ _jt_check.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    # ════════════════════════════════════════════════════════════════════════
+    # 11 — AAP: Leapp-O-Matic workflow template
+    # ════════════════════════════════════════════════════════════════════════
+
+    - name: "Health: AAP Leapp-O-Matic workflow template exists"
+      ansible.builtin.uri:
+        url: "{{ _aap_url }}/api/controller/v2/workflow_job_templates/?name=WORKFLOW%3A+Leapp-O-Matic+RHEL+10+Migration"
+        validate_certs: "{{ _vc }}"
+        status_code: 200
+        user: "{{ _aap_user }}"
+        password: "{{ _aap_pass }}"
+        force_basic_auth: true
+      register: _workflow
+      no_log: true
+
+    - name: "Health: Assert workflow template exists"
+      ansible.builtin.assert:
+        that: _workflow.json.count | int == 1
+        fail_msg: "Workflow 'WORKFLOW: Leapp-O-Matic RHEL 10 Migration' not found in AAP"
+
+    # ════════════════════════════════════════════════════════════════════════
+    # 12 — AAP: Ad hoc Ansible ping to all 4 nodes
+    #   Verifies AAP can reach node1-4 via the Workshop Credential.
+    #   node3 (low RAM) and node4 (RHEL 8) are intentionally bad upgrade
+    #   candidates, but all 4 must be SSH-reachable by AAP.
+    # ════════════════════════════════════════════════════════════════════════
+
+    - name: "Health: Get AAP default execution environment"
+      ansible.builtin.uri:
+        url: "{{ _aap_url }}/api/controller/v2/execution_environments/?name=Default+execution+environment"
+        validate_certs: "{{ _vc }}"
+        status_code: 200
+        user: "{{ _aap_user }}"
+        password: "{{ _aap_pass }}"
+        force_basic_auth: true
+      register: _aap_ee
+      no_log: true
+
+    - name: "Health: Launch AAP ad hoc ping to all 4 nodes"
+      ansible.builtin.uri:
+        url: "{{ _aap_url }}/api/controller/v2/ad_hoc_commands/"
+        method: POST
+        body_format: json
+        body:
+          module_name: ping
+          limit: "node1,node2,node3,node4"
+          inventory: "{{ _inventory_id }}"
+          execution_environment: "{{ (_aap_ee.json.results | first).id }}"
+          credential: "{{ _cred_ssh_id }}"
+        validate_certs: "{{ _vc }}"
+        status_code: 201
+        user: "{{ _aap_user }}"
+        password: "{{ _aap_pass }}"
+        force_basic_auth: true
+      register: _adhoc
+      no_log: true
+      when: _aap_ee.json.results | length > 0
+
+    - name: "Health: Wait for AAP ad hoc ping to complete"
+      ansible.builtin.uri:
+        url: "{{ _aap_url }}/api/controller/v2/ad_hoc_commands/{{ _adhoc.json.id }}/"
+        validate_certs: "{{ _vc }}"
+        status_code: 200
+        user: "{{ _aap_user }}"
+        password: "{{ _aap_pass }}"
+        force_basic_auth: true
+      register: _adhoc_status
+      until: _adhoc_status.json.status in ['successful', 'failed', 'error', 'canceled']
+      retries: 30
+      delay: 10
+      no_log: true
+      when: _adhoc is not skipped
+
+    - name: "Health: Assert AAP ad hoc ping to all nodes succeeded"
+      ansible.builtin.assert:
+        that: _adhoc_status.json.status == 'successful'
+        fail_msg: >-
+          AAP ad hoc ping to nodes returned status '{{ _adhoc_status.json.status }}'.
+          At least one of node1-4 is unreachable via AAP.
+      when: _adhoc_status is not skipped
+
+    # ════════════════════════════════════════════════════════════════════════
+    # Summary
+    # ════════════════════════════════════════════════════════════════════════
+
+    - name: Health check summary
+      vars:
+        _summary: |
+          ==============================================================
+           Leapp-O-Matic CNV — Health Check
+          ==============================================================
+          -- Bastion -------------------------------------------------------
+           SSH port open:                  PASS
+           SSH identity + sudo:            {{ 'PASS' if _sshpass.rc == 0 else 'SKIPPED (no sshpass)' }}
+          -- Services ------------------------------------------------------
+           AAP Controller ping ({{ _aap_ping.json.version | default('?') }}): PASS
+           VS Code Server HTTPS:           PASS
+           Showroom HTTPS:                 PASS
+          -- AAP inventory -------------------------------------------------
+           Demo Inventory (4 nodes):       PASS
+           Project synced:                 PASS
+           RHSM Credential Type:           PASS
+           Workshop Credential (SSH key):  PASS
+          -- AAP templates -------------------------------------------------
+           Leapp: 01 - Preflight:          PASS
+           Leapp: 02 - RHSM Registration:  PASS
+           Leapp: 03 - Insights Reg:       PASS
+           Leapp: 04 - Upgrade Execution:  PASS
+           Leapp: 05 - Post-Upgrade Verif: PASS
+           Leapp-O-Matic workflow:         PASS
+          -- Node connectivity ---------------------------------------------
+           AAP ad hoc ping (node1-4):      {{ 'PASS' if (_adhoc_status is not skipped and _adhoc_status.json.status == 'successful') else 'SKIPPED' }}
+          ==============================================================
+      ansible.builtin.debug:
+        msg: "{{ _summary.splitlines() | reject('equalto', '') | list }}"
